@@ -1,0 +1,24 @@
+name: accept-matrix
+on:
+  push:
+    paths-ignore:
+      - 'scripts/**'
+  workflow_dispatch:
+
+jobs:
+  accept:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-22.04, ubuntu-24.04]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - name: info
+        run: |
+          echo "OS=${{ matrix.os }} egress4=$(curl -4 -s -m 10 https://ifconfig.me)"
+          uname -a
+      - name: accept
+        run: |
+          sudo python3 scripts/accept.py
