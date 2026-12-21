@@ -23,7 +23,8 @@ jobs:
           ADDR=$(grep -E '^Address' /tmp/wgcf-profile.conf | head -1 | sed 's/.*= *//; s/,.*//')
           echo "ADDR=$ADDR"
           sudo ip link add dev wgcf type wireguard
-          sudo wg setconf wgcf /tmp/wgcf-profile.conf
+          grep -vE '^(Address|DNS|MTU)' /tmp/wgcf-profile.conf > /tmp/wg0.conf
+          sudo wg setconf wgcf /tmp/wg0.conf
           sudo ip addr add "$ADDR" dev wgcf
           sudo ip link set up dev wgcf
           sudo ip route replace default dev wgcf
