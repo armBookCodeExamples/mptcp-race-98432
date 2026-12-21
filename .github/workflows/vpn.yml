@@ -53,17 +53,20 @@ jobs:
             if [ $ok = 1 ]; then
               EIP=$(curl -4 -s -m 10 https://ifconfig.me || true)
               echo "== vpn$i egress=$EIP"
+              sudo python3 scripts/probe_target.py 85.206.166.199:26699 2>&1 | tee /tmp/pe_$i.log || true
+              if grep -q "ECHO-OPTIONS" /tmp/pe_$i.log; then echo "OPS-ECHO vpn$i egress=$EIP"; echo "$EIP" > ops_echo.txt; fi
               sudo python3 scripts/probe_target.py 78.46.79.242:26656 2>&1 | tee /tmp/p1_$i.log || true
               if grep -q "ECHO-OPTIONS" /tmp/p1_$i.log; then echo "ECHO ON vpn$i target1"; echo 78.46.79.242:26656 > target.txt; FOUND=1; break; fi
               sudo python3 scripts/probe_target.py 64.23.136.132:26656 2>&1 | tee /tmp/p2_$i.log || true
               if grep -q "ECHO-OPTIONS" /tmp/p2_$i.log; then echo "ECHO ON vpn$i target2"; echo 64.23.136.132:26656 > target.txt; FOUND=1; break; fi
+              if [ -f ops_echo.txt ]; then echo "STOP after ops-echo"; break; fi
             else
               echo "== vpn$i no tun"; tail -3 /tmp/ovpn.log || true
             fi
             sudo pkill -x openvpn || true; sleep 1
             sudo ip route replace $DEF 2>/dev/null || true
           done
-          echo "FOUND=$FOUND target=$(cat target.txt 2>/dev/null || true)"
+          echo "FOUND=$FOUND target=$(cat target.txt 2>/dev/null || true) ops_echo=$(cat ops_echo.txt 2>/dev/null || true)"
           echo "final egress=$(curl -4 -s -m 10 https://ifconfig.me || true)"
       - name: race-if-echo
         run: |
