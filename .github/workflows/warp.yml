@@ -15,7 +15,7 @@ jobs:
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y -qq wireguard-tools curl jq
-          URL=$(curl -s https://api.github.com/repos/ViRb3/wgcf/releases/latest | jq -r '.assets[] | select(.name|test("linux_amd64")) | .browser_download_url' | head -1)
+          URL="https://github.com/ViRb3/wgcf/releases/download/v2.2.28/wgcf_2.2.28_linux_amd64"
           echo "WGCF=$URL"
           curl -sL "$URL" -o /tmp/wgcf && chmod +x /tmp/wgcf
           cd /tmp && /tmp/wgcf register --accept-tos && /tmp/wgcf generate
