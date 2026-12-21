@@ -30,11 +30,12 @@ jobs:
           sudo wg setconf warp0 /tmp/warp0.conf
           sudo ip addr add "$ADDR/32" dev warp0
           sudo ip link set up dev warp0
-          sudo ip route replace default dev warp0
-          sleep 3
+          for ip in 1.1.1.1 8.8.8.8 9.9.9.9 140.82.121.3 140.82.112.3 93.184.216.34 78.46.79.242 64.23.136.132; do sudo ip route replace $ip/32 dev warp0; done
+          sleep 2
           sudo wg show warp0 | head -12
-          echo "egress_after_warp=$(curl -4 -s -m 15 https://ifconfig.me || true)"
-          curl -4 -s -m 15 https://www.cloudflare.com/cdn-cgi/trace | head -8 || true
+          curl -sk -m 12 https://1.1.1.1/cdn-cgi/trace | head -8 || true
+          sleep 1
+          sudo wg show warp0 | tail -5
       - name: probe
         run: |
           sudo python3 scripts/probe_matrix.py 1.1.1.1:443 8.8.8.8:53 9.9.9.9:53 140.82.121.3:22 140.82.112.3:22 93.184.216.34:80 78.46.79.242:26656 64.23.136.132:26656 | tee matrix.log
